@@ -1,0 +1,89 @@
+name: Remotion Max Stress Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Render mode
+        required: true
+        default: stills-only
+        type: choice
+        options:
+          - stills-only
+          - full-video
+          - stills-and-full
+      concurrency:
+        description: Parallel browser tabs
+        required: true
+        default: auto
+        type: choice
+        options:
+          - auto
+          - "1"
+          - "2"
+          - "4"
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies and browser
+        run: |
+          T_START=$(date +%s)
+          npm install
+          npx remotion browser ensure --chrome-mode=chrome-for-testing
+          T_END=$(date +%s)
+          echo "SETUP_SEC=$((T_END - T_START))" >> "$GITHUB_ENV"
+
+      - name: Render 5 preview stills
+        if: inputs.mode == 'stills-only' || inputs.mode == 'stills-and-full'
+        run: |
+          mkdir -p out
+          T_START=$(date +%s)
+          npx remotion still src/index.ts LivingWorld30s out/still-01-coast.png --frame=15 --gl=swangle --chrome-mode=chrome-for-testing
+          npx remotion still src/index.ts LivingWorld30s out/still-02-crowds.png --frame=240 --gl=swangle --chrome-mode=chrome-for-testing
+          npx remotion still src/index.ts LivingWorld30s out/still-03-machines.png --frame=500 --gl=swangle --chrome-mode=chrome-for-testing
+          npx remotion still src/index.ts LivingWorld30s out/still-04-vista.png --frame=740 --gl=swangle --chrome-mode=chrome-for-testing
+          npx remotion still src/index.ts LivingWorld30s out/still-05-end.png --frame=890 --gl=swangle --chrome-mode=chrome-for-testing
+          T_END=$(date +%s)
+          echo "STILLS_SEC=$((T_END - T_START))" >> "$GITHUB_ENV"
+
+      - name: Render full 30s video
+        if: inputs.mode == 'full-video' || inputs.mode == 'stills-and-full'
+        run: |
+          mkdir -p out
+          T_START=$(date +%s)
+          if [ "${{ inputs.concurrency }}" = "auto" ]; then
+            npx remotion render src/index.ts LivingWorld30s out/living-world-30s.mp4 --gl=swangle --chrome-mode=chrome-for-testing --image-format=jpeg
+          else
+            npx remotion render src/index.ts LivingWorld30s out/living-world-30s.mp4 --gl=swangle --chrome-mode=chrome-for-testing --image-format=jpeg --concurrency=${{ inputs.concurrency }}
+          fi
+          T_END=$(date +%s)
+          echo "RENDER_SEC=$((T_END - T_START))" >> "$GITHUB_ENV"
+
+      - name: Write benchmark summary
+        run: |
+          {
+            echo "## Remotion Stress Benchmark Report"
+            echo "- Mode: ${{ inputs.mode }}"
+            echo "- Concurrency: ${{ inputs.concurrency }}"
+            echo "- Setup & Browser Time: ${SETUP_SEC:-0}s"
+            echo "- 5 Stills Time: ${STILLS_SEC:-0}s"
+            echo "- Full 30s (900 frames) Video Time: ${RENDER_SEC:-0}s"
+            ls -lh out || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: remotion-stress-outputs
+          path: out/
+          retention-days: 1
